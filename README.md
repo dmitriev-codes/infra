@@ -31,6 +31,7 @@ Docker Compose из `infra` собирает образы из `../backend` и `
 
 - `/` -> `frontend`;
 - `/api/` -> `backend` (префикс `/api/` снимается);
+- `/api/docs` -> Swagger UI backend (схема берётся с `/api/openapi.json`);
 - `/health` -> `backend`.
 
 Домен нигде не зашит: локальный адрес задаётся переменной `SITE_URL`, порт входа — `HTTP_PORT`.
@@ -43,8 +44,10 @@ Docker Compose из `infra` собирает образы из `../backend` и `
 make up
 ```
 
-Команда создаёт `.env` из `.env.example` (если файла ещё нет), собирает образы и ждёт,
-пока все сервисы станут здоровыми. Первая сборка занимает пару минут.
+Команда создаёт `.env` из `.env.example` (если файла ещё нет), собирает образы и ждёт
+готовности сервисов с healthcheck (postgres, redis, rabbitmq, backend, nginx).
+Frontend своего healthcheck не имеет: его доступность проверяет healthcheck nginx
+через `/` и `/health`. Первая сборка занимает пару минут.
 
 Другие команды:
 

@@ -19,11 +19,14 @@
   портов на машине разработчика и нет случайно открытых сервисов.
 - nginx проксирует `/` на `frontend:80`, `/api/` на `backend:8000` со снятием
   префикса `/api/` и `/health` на `backend:8000/health`.
-- У сервисов есть healthcheck; `make up` запускает
-  `docker compose up -d --build --wait`, поэтому команда возвращается, когда
-  Postgres, Redis, RabbitMQ, backend и вся цепочка через nginx здоровы.
-  Healthcheck backend использует `python` и `urllib` — они гарантированно есть
-  в образе `python:3.12-slim`; healthcheck nginx проверяет `/` и `/health`.
+- Swagger UI доступен на `/api/docs`. FastAPI отдаёт в HTML абсолютный
+  `/openapi.json`, поэтому для этого location nginx подменяет его на
+  `/api/openapi.json` через `sub_filter`; схема при этом идёт через обычный `/api/`.
+- У postgres, redis, rabbitmq, backend и nginx есть healthcheck; `make up` запускает
+  `docker compose up -d --build --wait`, поэтому команда возвращается, когда эти
+  сервисы здоровы и вся цепочка через nginx отвечает. У frontend своего healthcheck
+  нет: его проверяет nginx через `/` и `/health`. Healthcheck backend использует
+  `python` и `urllib` — они гарантированно есть в образе `python:3.12-slim`.
 - `make up` создаёт `.env` из `.env.example`, если его нет. Значения в
   `.env.example` — локальные, не секреты; `.env` в `.gitignore`.
 - Переменные с значениями по умолчанию заданы в Compose через `${VAR:-default}`,
