@@ -30,8 +30,8 @@ Docker Compose из `infra` собирает образы из `../backend` и `
 Маршруты nginx:
 
 - `/` -> `frontend`;
-- `/api/` -> `backend` (префикс `/api/` снимается);
-- `/api/docs` -> Swagger UI backend (схема берётся с `/api/openapi.json`);
+- `/api/` -> `backend` (префикс `/api/` снимается). Backend получает `ROOT_PATH=/api`,
+  поэтому его `/api/docs`, `/api/redoc` и `/api/openapi.json` штатно генерируются FastAPI;
 - `/health` -> `backend`.
 
 Домен нигде не зашит: локальный адрес задаётся переменной `SITE_URL`, порт входа — `HTTP_PORT`.
@@ -83,7 +83,7 @@ curl -I http://localhost:8080/
 | `SITE_URL` | `http://localhost:8080` | адрес сайта для backend |
 | `HTTP_PORT` | `8080` | порт nginx на хосте |
 
-Backend получает из Compose `DATABASE_URL`, `REDIS_URL` и `SITE_URL`; вручную их задавать не нужно.
+Backend получает из Compose `DATABASE_URL`, `REDIS_URL`, `SITE_URL` и `ROOT_PATH=/api`; вручную их задавать не нужно.
 
 ## CI
 

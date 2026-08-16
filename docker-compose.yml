@@ -46,6 +46,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-site}:${POSTGRES_PASSWORD:-site_local}@postgres:5432/${POSTGRES_DB:-site}
       REDIS_URL: redis://redis:6379/0
       SITE_URL: ${SITE_URL:-http://localhost:8080}
+      ROOT_PATH: /api
     depends_on:
       postgres:
         condition: service_healthy
