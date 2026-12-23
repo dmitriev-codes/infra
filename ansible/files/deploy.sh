@@ -31,6 +31,16 @@ compose() {
   docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
 }
 
+# Apply Alembic migrations (with the backend tag from .env unless one is given)
+# before backend and admin start; on failure the running containers stay as is.
+migrate() {
+  if [ "$#" -eq 1 ]; then
+    BACKEND_TAG="$1" compose run --rm --no-deps -T migrate </dev/null
+  else
+    compose run --rm --no-deps -T migrate </dev/null
+  fi
+}
+
 set_env_var() {
   local key="$1" value="$2" tmp
   tmp="$(mktemp "${ENV_FILE}.XXXXXX")"
@@ -63,13 +73,21 @@ case "$service" in
     fi
     echo "deploying $service tag $tag"
     docker pull "$REGISTRY/$service:$tag"
-    set_env_var "$env_key" "$tag"
-    compose up -d --no-deps --wait --wait-timeout 180 "$service"
+    if [ "$service" = "backend" ]; then
+      migrate "$tag"
+      set_env_var "$env_key" "$tag"
+      compose up -d --no-deps --wait --wait-timeout 180 backend admin
+    else
+      set_env_var "$env_key" "$tag"
+      compose up -d --no-deps --wait --wait-timeout 180 "$service"
+    fi
     ;;
   infra)
     echo "deploying infra configuration"
     compose config -q
     compose up -d --remove-orphans --wait --wait-timeout 180 postgres redis rabbitmq
+    migrate
+    compose up -d --no-deps --wait --wait-timeout 180 backend admin
     compose build nginx
     compose up -d --no-deps --wait --wait-timeout 180 nginx
     ;;
