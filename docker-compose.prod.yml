@@ -50,6 +50,9 @@ services:
 
   backend:
     image: ghcr.io/dmitriev-codes/backend:${BACKEND_TAG:-latest}
+    # Migrations also run here so that deploys through an older bin/deploy
+    # (`up --no-deps backend`, which skips the migrate service) still apply them.
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log"]
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-site}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-site}
       REDIS_URL: redis://redis:6379/0
