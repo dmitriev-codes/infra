@@ -45,6 +45,31 @@ jobs:
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/known_hosts"
 
+      - name: Upload admin credentials
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
+          ADMIN_PASSWORD_HASH: ${{ secrets.ADMIN_PASSWORD_HASH }}
+          ADMIN_SECRET_KEY: ${{ secrets.ADMIN_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ADMIN_USERNAME$ADMIN_PASSWORD_HASH$ADMIN_SECRET_KEY" ]; then
+            echo "::warning::ADMIN_* secrets are not set: admin stays closed"
+            exit 0
+          fi
+          if ! [[ "$ADMIN_USERNAME" =~ ^[A-Za-z0-9._-]+$ ]] \
+            || ! [[ "$ADMIN_PASSWORD_HASH" =~ ^pbkdf2_sha256:[0-9]+:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$ ]] \
+            || ! [[ "$ADMIN_SECRET_KEY" =~ ^[A-Za-z0-9._~+/=-]{32,}$ ]]; then
+            echo "::error::ADMIN_USERNAME, ADMIN_PASSWORD_HASH or ADMIN_SECRET_KEY is missing or malformed"
+            exit 1
+          fi
+          ssh_opts=(-q -i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o IdentitiesOnly=yes -o LogLevel=ERROR -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
+          printf 'ADMIN_USERNAME=%s\nADMIN_PASSWORD_HASH=%s\nADMIN_SECRET_KEY=%s\n' \
+            "$ADMIN_USERNAME" "$ADMIN_PASSWORD_HASH" "$ADMIN_SECRET_KEY" \
+            | ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
+              'umask 077 && cat > /opt/personal-site/admin.env.tmp && mv /opt/personal-site/admin.env.tmp /opt/personal-site/admin.env'
+
       - name: Upload compose and nginx files
         env:
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
@@ -61,4 +86,8 @@ jobs:
         run: |
           set -euo pipefail
           ssh_opts=(-q -i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o IdentitiesOnly=yes -o LogLevel=ERROR -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
-          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '/opt/personal-site/bin/deploy infra'
+          # Run the reviewed deploy.sh from this commit: /opt/personal-site/bin/deploy
+          # (used by backend and frontend) is updated only by the Ansible playbook.
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
+            'f="$(mktemp)" && cat > "$f" && bash "$f" infra </dev/null; rc=$?; rm -f "$f"; exit $rc' \
+            < ansible/files/deploy.sh
