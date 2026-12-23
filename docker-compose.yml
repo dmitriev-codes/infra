@@ -10,6 +10,15 @@ x-backend-env: &backend-env
   DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-site}:${POSTGRES_PASSWORD:-site_local}@postgres:5432/${POSTGRES_DB:-site}
   REDIS_URL: redis://redis:6379/0
   SITE_URL: ${SITE_URL:-http://localhost:8080}
+  CELERY_BROKER_URL: amqp://${RABBITMQ_DEFAULT_USER:-site}:${RABBITMQ_DEFAULT_PASS:-site_local}@rabbitmq:5672/
+  S3_ENDPOINT_URL: http://storage:8333
+  S3_BUCKET: resume
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-site}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-site_local_storage}
+  S3_REGION: us-east-1
+
+x-storage-image: &storage-image
+  image: chrislusf/seaweedfs:4.59
 
 services:
   postgres:
@@ -49,6 +58,39 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  storage:
+    <<: *storage-image
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-master.volumeSizeLimitMB=1024"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-site}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-site_local_storage}
+    volumes:
+      - storage_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+    restart: unless-stopped
+
+  storage-init:
+    <<: *storage-image
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        bucket=resume
+        if echo "s3.bucket.list" | weed shell -master=storage:9333 2>/dev/null | awk '{print $$1}' | grep -qx "$$bucket"; then
+          echo "bucket $$bucket exists"
+          exit 0
+        fi
+        echo "s3.bucket.create -name $$bucket" | weed shell -master=storage:9333
+        echo "s3.bucket.list" | weed shell -master=storage:9333 2>/dev/null | awk '{print $$1}' | grep -qx "$$bucket"
+    depends_on:
+      storage:
+        condition: service_healthy
+    restart: "no"
+
   migrate:
     <<: *backend-image
     command: ["alembic", "upgrade", "head"]
@@ -71,6 +113,8 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
     healthcheck:
@@ -79,6 +123,30 @@ services:
       timeout: 5s
       retries: 24
       start_period: 10s
+    restart: unless-stopped
+
+  worker:
+    <<: *backend-image
+    command: ["celery", "-A", "app.worker", "worker", "-l", "info", "--concurrency", "2"]
+    environment:
+      <<: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.worker inspect ping -d celery@$$HOSTNAME --timeout 5"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
     restart: unless-stopped
 
   admin:
@@ -131,3 +199,4 @@ services:
 
 volumes:
   postgres_data:
+  storage_data:

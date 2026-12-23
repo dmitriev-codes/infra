@@ -6,7 +6,9 @@ cd "$(dirname "$0")/.."
 SITE_DOMAIN="${SITE_DOMAIN:-example.com}"
 POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-example_local_password}"
 RABBITMQ_DEFAULT_PASS="${RABBITMQ_DEFAULT_PASS:-example_local_password}"
-export SITE_DOMAIN POSTGRES_PASSWORD RABBITMQ_DEFAULT_PASS
+S3_ACCESS_KEY_ID="${S3_ACCESS_KEY_ID:-example_key}"
+S3_SECRET_ACCESS_KEY="${S3_SECRET_ACCESS_KEY:-example_local_password}"
+export SITE_DOMAIN POSTGRES_PASSWORD RABBITMQ_DEFAULT_PASS S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
 
 docker compose --env-file /dev/null -f docker-compose.prod.yml config -q
 
