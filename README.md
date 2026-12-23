@@ -50,7 +50,7 @@ make up
 Команда создаёт `.env` из `.env.example` (если файла ещё нет), собирает образы, применяет
 миграции (сервис `migrate`), ждёт готовности сервисов с healthcheck (postgres, redis, rabbitmq,
 backend, admin, nginx) и загружает начальные данные (`make seed`, повторный запуск не создаёт
-дублей).
+дублей и не затирает правки из админки).
 Frontend своего healthcheck не имеет: его доступность проверяет healthcheck nginx
 через `/` и `/health`. Первая сборка занимает пару минут.
 
@@ -175,8 +175,9 @@ ansible-playbook -i ansible/inventory.example ansible/playbook.yml \
   (установленный `bin/deploy` обновляет только Ansible, его вызывают backend и frontend).
 - Контракт скрипта `/opt/personal-site/bin/deploy <backend|frontend|infra> [tag]`:
   - `backend <tag>` — `docker pull` образа, миграции Alembic новым тегом (сервис `migrate`) и
-    `python -m app.seed` (загружает начальные данные только в пустую базу, повторно ничего не
-    меняет),
+    `python -m app.seed` (в пустую базу загружает начальные данные; в заполненной только
+    дописывает английский перевод в пустые поля и правки из админки не затирает, см. backend
+    ADR 0008),
     обновление `BACKEND_TAG` в `.env` и `docker compose up -d --no-deps --wait backend admin`.
     Если миграция или загрузка упала, тег не меняется и работающие контейнеры не трогаются;
   - `frontend <tag>` — `docker pull`, обновление `FRONTEND_TAG` и пересоздание только frontend;
