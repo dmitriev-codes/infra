@@ -1,10 +1,17 @@
 COMPOSE := docker compose
 
-.PHONY: up down logs ps config check check-prod
+.PHONY: up seed migrate down logs ps config check check-prod
 
 up:
 	@test -f .env || cp .env.example .env
 	$(COMPOSE) up -d --build --wait
+	$(MAKE) seed
+
+seed:
+	$(COMPOSE) run --rm --no-deps -T backend python -m app.seed
+
+migrate:
+	$(COMPOSE) run --rm --no-deps -T migrate
 
 down:
 	$(COMPOSE) down
