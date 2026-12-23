@@ -22,6 +22,7 @@
           - ca-certificates
           - curl
           - gnupg
+          - openssh-server
           - python3-apt
           - ufw
           - fail2ban
