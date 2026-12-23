@@ -1,0 +1,4 @@
+# Пример инвентаря. Реальный адрес сервера в репозиторий не коммитить:
+# скопируйте в inventory.yml (в .gitignore) или передайте -e ansible_host=<адрес>.
+[site]
+personal-site ansible_host=203.0.113.10 ansible_user=root

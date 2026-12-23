@@ -1,3 +1,7 @@
 .env
 *.log
 .DS_Store
+ansible/inventory
+ansible/inventory.yml
+ansible/group_vars/all.yml
+ansible/*.retry
