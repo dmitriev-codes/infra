@@ -1,6 +1,6 @@
 COMPOSE := docker compose
 
-.PHONY: up down logs ps config check
+.PHONY: up down logs ps config check check-prod
 
 up:
 	@test -f .env || cp .env.example .env
@@ -24,3 +24,6 @@ check: config
 		--add-host frontend:127.0.0.1 \
 		-v "$(CURDIR)/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" \
 		nginx:1.27-alpine nginx -t
+
+check-prod:
+	sh scripts/check-prod-config.sh

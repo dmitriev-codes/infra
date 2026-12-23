@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, stage-1]
+    branches: [main, 'stage-*']
   pull_request:
 
 permissions:
@@ -24,3 +24,27 @@ jobs:
             --add-host frontend:127.0.0.1 \
             -v "$PWD/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" \
             nginx:1.27-alpine nginx -t
+
+      - name: validate prod compose and nginx configs
+        run: sh scripts/check-prod-config.sh
+
+      - name: validate deploy script syntax
+        run: bash -n ansible/files/deploy.sh
+
+  ansible:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: install ansible
+        run: python3 -m pip install ansible-core ansible-lint
+
+      - name: syntax check playbook
+        run: ansible-playbook --syntax-check -i ansible/inventory.example ansible/playbook.yml
+
+      - name: lint playbook
+        run: ansible-lint ansible/playbook.yml
