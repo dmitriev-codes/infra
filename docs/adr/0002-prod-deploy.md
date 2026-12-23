@@ -16,7 +16,8 @@
   `docker`, без пароля и без sudo; публичный ключ добавляется, только если передан
   `deploy_public_key`, существующие `authorized_keys` не удаляются), настраивает SSH (только
   ключи, `PermitRootLogin prohibit-password`, `AllowUsers root deploy`, `MaxAuthTries 3`, отдельный
-  drop-in `00-personal-site.conf`, который читается раньше cloud-init), ufw (22/80/443),
+  drop-in `00-personal-site.conf`, который читается раньше cloud-init), ufw (порт SSH из
+  `ssh_port`, 80 и 443),
   fail2ban для sshd, unattended-upgrades, каталог `/opt/personal-site`, генерацию прод-секретов
   в `/opt/personal-site/.env` (права 0600) и установку `bin/deploy`.
   Плейбук запускает владелец сервера вручную одной командой `ansible-playbook`: у `deploy` нет
