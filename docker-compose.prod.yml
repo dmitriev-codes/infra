@@ -43,6 +43,8 @@ services:
     command: ["alembic", "upgrade", "head"]
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-site}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-site}
+      REDIS_URL: redis://redis:6379/0
+      SITE_URL: https://${SITE_DOMAIN:?set SITE_DOMAIN}
     depends_on:
       postgres:
         condition: service_healthy
