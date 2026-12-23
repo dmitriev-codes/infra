@@ -62,6 +62,30 @@ set_env_var() {
   mv "$tmp" "$ENV_FILE"
 }
 
+# Storage keys are generated on the server once and never leave it: nobody needs
+# them except the storage, backend and worker containers (servers prepared before
+# stage 5 have no such keys in .env).
+ensure_storage_keys() {
+  local key length value
+  for key in S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY; do
+    if grep -q "^${key}=." "$ENV_FILE"; then
+      continue
+    fi
+    if [ "$key" = "S3_ACCESS_KEY_ID" ]; then length=20; else length=40; fi
+    value="$(head -c 96 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c "1-$length")"
+    set_env_var "$key" "$value"
+    echo "generated $key in $ENV_FILE"
+  done
+}
+
+# Services built from the backend image; the worker exists since stage 5.
+backend_services() {
+  echo backend admin
+  if compose config --services | grep -qx worker; then
+    echo worker
+  fi
+}
+
 case "$service" in
   backend|frontend)
     if ! [[ "$tag" =~ ^[A-Za-z0-9._-]+$ ]]; then
@@ -78,7 +102,8 @@ case "$service" in
     if [ "$service" = "backend" ]; then
       migrate "$tag"
       set_env_var "$env_key" "$tag"
-      compose up -d --no-deps --wait --wait-timeout 180 backend admin
+      # shellcheck disable=SC2046
+      compose up -d --no-deps --wait --wait-timeout 180 $(backend_services)
     else
       set_env_var "$env_key" "$tag"
       compose up -d --no-deps --wait --wait-timeout 180 "$service"
@@ -86,10 +111,13 @@ case "$service" in
     ;;
   infra)
     echo "deploying infra configuration"
+    ensure_storage_keys
     compose config -q
-    compose up -d --remove-orphans --wait --wait-timeout 180 postgres redis rabbitmq
+    compose up -d --remove-orphans --wait --wait-timeout 180 postgres redis rabbitmq storage
+    compose run --rm --no-deps -T storage-init </dev/null
     migrate
-    compose up -d --no-deps --wait --wait-timeout 180 backend admin
+    # shellcheck disable=SC2046
+    compose up -d --no-deps --wait --wait-timeout 180 $(backend_services)
     compose build nginx
     compose up -d --no-deps --wait --wait-timeout 180 nginx
     ;;
