@@ -115,11 +115,19 @@ Backend получает из Compose `DATABASE_URL`, `REDIS_URL`, `SITE_URL` и
 ```sh
 mkdir -p ansible/group_vars
 cp ansible/group_vars.example.yml ansible/group_vars/all.yml
-# отредактируйте ansible/group_vars/all.yml или передайте значения через -e
+# отредактируйте ansible/group_vars/all.yml: site_domain, deploy_public_key, letsencrypt_email
+ansible-playbook -i ansible/inventory.example ansible/playbook.yml \
+  -e ansible_host=<IP-сервера>
+```
+
+Можно передать значения и через `-e` (значение с пробелами берите во внутренние кавычки,
+иначе Ansible разобьёт его на несколько аргументов):
+
+```sh
 ansible-playbook -i ansible/inventory.example ansible/playbook.yml \
   -e ansible_host=<IP-сервера> \
   -e site_domain=<домен> \
-  -e deploy_public_key="ssh-ed25519 AAAA... deploy@example"
+  -e 'deploy_public_key="ssh-ed25519 AAAA... deploy@example"'
 ```
 
 Либо скопируйте `ansible/inventory.example` в `ansible/inventory.yml`, укажите там
