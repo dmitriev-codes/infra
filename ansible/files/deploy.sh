@@ -31,14 +31,16 @@ compose() {
   docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
 }
 
-# Apply Alembic migrations (with the backend tag from .env unless one is given)
-# before backend and admin start; on failure the running containers stay as is.
+# Apply Alembic migrations and load the initial data if the database has none
+# (with the backend tag from .env unless one is given) before backend and admin
+# start; on failure the running containers stay as is.
 migrate() {
   if [ "$#" -eq 1 ]; then
-    BACKEND_TAG="$1" compose run --rm --no-deps -T migrate </dev/null
-  else
-    compose run --rm --no-deps -T migrate </dev/null
+    export BACKEND_TAG="$1"
   fi
+  compose run --rm --no-deps -T migrate </dev/null
+  compose run --rm --no-deps -T backend python -m app.seed </dev/null
+  unset BACKEND_TAG
 }
 
 set_env_var() {
