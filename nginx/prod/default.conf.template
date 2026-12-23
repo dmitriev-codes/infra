@@ -1,3 +1,16 @@
+# GET /resume: curl and other console clients (or Accept: text/plain) get the text
+# resume from backend, browsers get the frontend screen.
+map "$http_user_agent|$http_accept" $resume_is_text {
+    default 0;
+    "~*^(curl|wget|httpie|xh)/" 1;
+    "~*\|[^|]*text/plain" 1;
+}
+
+map $resume_is_text $resume_upstream {
+    1 http://backend:8000/resume.txt;
+    default http://frontend:80/resume;
+}
+
 server {
     listen 80;
     server_name ${SITE_DOMAIN};
@@ -37,6 +50,16 @@ server {
     resolver 127.0.0.11 valid=10s ipv6=off;
     set $frontend_upstream http://frontend:80;
     set $backend_upstream http://backend:8000;
+
+    location = /resume {
+        proxy_pass $resume_upstream$is_args$args;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        add_header Vary "User-Agent, Accept" always;
+    }
 
     location / {
         proxy_pass $frontend_upstream;

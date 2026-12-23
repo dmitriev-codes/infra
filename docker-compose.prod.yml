@@ -1,5 +1,19 @@
 name: personal-site
 
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-site}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-site}
+  REDIS_URL: redis://redis:6379/0
+  SITE_URL: https://${SITE_DOMAIN:?set SITE_DOMAIN}
+  CELERY_BROKER_URL: amqp://${RABBITMQ_DEFAULT_USER:-site}:${RABBITMQ_DEFAULT_PASS:?set RABBITMQ_DEFAULT_PASS}@rabbitmq:5672/
+  S3_ENDPOINT_URL: http://storage:8333
+  S3_BUCKET: resume
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY}
+  S3_REGION: us-east-1
+
+x-storage-image: &storage-image
+  image: chrislusf/seaweedfs:4.59
+
 services:
   postgres:
     image: postgres:16
@@ -38,13 +52,44 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  storage:
+    <<: *storage-image
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-master.volumeSizeLimitMB=1024"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY}
+    volumes:
+      - storage_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+    restart: unless-stopped
+
+  storage-init:
+    <<: *storage-image
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        bucket=resume
+        if echo "s3.bucket.list" | weed shell -master=storage:9333 2>/dev/null | awk '{print $$1}' | grep -qx "$$bucket"; then
+          echo "bucket $$bucket exists"
+          exit 0
+        fi
+        echo "s3.bucket.create -name $$bucket" | weed shell -master=storage:9333
+        echo "s3.bucket.list" | weed shell -master=storage:9333 2>/dev/null | awk '{print $$1}' | grep -qx "$$bucket"
+    depends_on:
+      storage:
+        condition: service_healthy
+    restart: "no"
+
   migrate:
     image: ghcr.io/dmitriev-codes/backend:${BACKEND_TAG:-latest}
     command: ["alembic", "upgrade", "head"]
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-site}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-site}
-      REDIS_URL: redis://redis:6379/0
-      SITE_URL: https://${SITE_DOMAIN:?set SITE_DOMAIN}
+      <<: *backend-env
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,13 +97,11 @@ services:
 
   backend:
     image: ghcr.io/dmitriev-codes/backend:${BACKEND_TAG:-latest}
-    # Migrations also run here so that deploys through an older bin/deploy
-    # (`up --no-deps backend`, which skips the migrate service) still apply them.
-    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log"]
+    # Migrations and the idempotent seed also run here so that deploys through an older
+    # bin/deploy (`up --no-deps backend`, which skips migrate and seed) still apply them.
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log"]
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-site}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-site}
-      REDIS_URL: redis://redis:6379/0
-      SITE_URL: https://${SITE_DOMAIN:?set SITE_DOMAIN}
+      <<: *backend-env
       ROOT_PATH: /api
       FORWARDED_ALLOW_IPS: "*"
     depends_on:
@@ -68,6 +111,8 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
     healthcheck:
@@ -78,6 +123,30 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  worker:
+    image: ghcr.io/dmitriev-codes/backend:${BACKEND_TAG:-latest}
+    command: ["celery", "-A", "app.worker", "worker", "-l", "info", "--concurrency", "2"]
+    environment:
+      <<: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.worker inspect ping -d celery@$$HOSTNAME --timeout 5"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
   admin:
     image: ghcr.io/dmitriev-codes/backend:${BACKEND_TAG:-latest}
     command: ["uvicorn", "app.admin.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
@@ -85,9 +154,7 @@ services:
       - path: ./admin.env
         required: false
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-site}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-site}
-      REDIS_URL: redis://redis:6379/0
-      SITE_URL: https://${SITE_DOMAIN:?set SITE_DOMAIN}
+      <<: *backend-env
     ports:
       - "127.0.0.1:${ADMIN_PORT:-8001}:8000"
     depends_on:
@@ -136,4 +203,5 @@ services:
 
 volumes:
   postgres_data:
+  storage_data:
   certbot_data:

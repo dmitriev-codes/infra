@@ -1,8 +1,9 @@
 # infra
 
-Инфраструктура сайта-визитки: локальный запуск всего сайта одной командой и прод-сервер
-с выкладкой из `main` (этап 2), миграции базы и закрытая админка (этап 3). Мониторинг,
-алерты и бэкапы появятся на следующих этапах.
+Инфраструктура сайта Данила Дмитриева: локальный запуск всего сайта одной командой и прод-сервер
+с выкладкой из `main` (этап 2), миграции базы и закрытая админка (этап 3), воркер сборки PDF,
+хранилище файлов и резюме по `curl` (этап 5). Мониторинг, алерты и бэкапы появятся на следующих
+этапах.
 
 ## Раскладка
 
@@ -23,9 +24,12 @@ Docker Compose из `infra` собирает образы из `../backend` и `
 | --- | --- | --- |
 | `postgres` | PostgreSQL 16 | нет, только сеть Compose |
 | `redis` | Redis 7 | нет, только сеть Compose |
-| `rabbitmq` | RabbitMQ 3 с management-плагином (понадобится на этапе 3+) | нет, только сеть Compose |
+| `rabbitmq` | RabbitMQ 3, брокер очереди Celery | нет, только сеть Compose |
+| `storage` | SeaweedFS 4.59, S3-совместимое хранилище готовых PDF (порт S3 8333) | нет, только сеть Compose |
+| `storage-init` | одноразово создаёт бакет `resume`, если его нет | нет |
 | `migrate` | одноразовый `alembic upgrade head` перед стартом `backend` и `admin` | нет |
 | `backend` | FastAPI на порту 8000 | нет, только через nginx |
+| `worker` | воркер Celery (`app.worker`) из образа backend: собирает PDF | нет |
 | `admin` | админка SQLAdmin (`app.admin.main:app`) из образа backend | `http://127.0.0.1:8001/admin`, только localhost |
 | `frontend` | nginx со статикой на порту 80 | нет, только через nginx |
 | `nginx` | входная точка сайта | `http://localhost:8080` |
@@ -35,7 +39,13 @@ Docker Compose из `infra` собирает образы из `../backend` и `
 - `/` -> `frontend`;
 - `/api/` -> `backend` (префикс `/api/` снимается). Backend получает `ROOT_PATH=/api`,
   поэтому его `/api/docs`, `/api/redoc` и `/api/openapi.json` штатно генерируются FastAPI;
-- `/health` -> `backend`.
+- `/health` -> `backend`;
+- `/resume`: консольные клиенты (`User-Agent` начинается с `curl/`, `Wget/`, `HTTPie/`, `xh/`)
+  и запросы с `Accept: text/plain` -> `backend` `/resume.txt` (резюме текстом в виде чека,
+  `?lang` и `Accept-Language` передаются как есть); браузер -> экран `frontend`. В ответе
+  `Vary: User-Agent, Accept`.
+
+Хранилище наружу не открыто: готовый PDF отдаёт backend по `/api/resume/files/...`.
 
 Домен нигде не зашит: локальный адрес задаётся переменной `SITE_URL`, порт входа — `HTTP_PORT`.
 
@@ -48,9 +58,9 @@ make up
 ```
 
 Команда создаёт `.env` из `.env.example` (если файла ещё нет), собирает образы, применяет
-миграции (сервис `migrate`), ждёт готовности сервисов с healthcheck (postgres, redis, rabbitmq,
-backend, admin, nginx) и загружает начальные данные (`make seed`, повторный запуск не создаёт
-дублей).
+миграции (сервис `migrate`), создаёт бакет (сервис `storage-init`), ждёт готовности сервисов с
+healthcheck (postgres, redis, rabbitmq, storage, backend, worker, admin, nginx) и загружает начальные данные (`make seed`, повторный запуск не создаёт
+дублей и не затирает правки из админки).
 Frontend своего healthcheck не имеет: его доступность проверяет healthcheck nginx
 через `/` и `/health`. Первая сборка занимает пару минут.
 
@@ -72,7 +82,11 @@ curl http://localhost:8080/health
 # {"status":"ok","services":{"postgres":"ok","redis":"ok"}}
 
 curl -I http://localhost:8080/
-# 200 OK, заглушка фронтенда
+# 200 OK, фронтенд
+
+curl http://localhost:8080/resume
+# резюме текстом; в браузере тот же адрес открывает экран «Резюме»
+curl 'http://localhost:8080/resume?lang=en'
 ```
 
 Админка: `http://127.0.0.1:8001/admin`, локальный вход `admin` / `admin_local` (значения из
@@ -91,6 +105,8 @@ curl -I http://localhost:8080/
 | `POSTGRES_DB` | `site` | база Postgres |
 | `RABBITMQ_DEFAULT_USER` | `site` | пользователь RabbitMQ |
 | `RABBITMQ_DEFAULT_PASS` | `site_local` | пароль RabbitMQ для локалки |
+| `S3_ACCESS_KEY_ID` | `site` | ключ доступа к хранилищу для локалки |
+| `S3_SECRET_ACCESS_KEY` | `site_local_storage` | секретный ключ хранилища для локалки |
 | `SITE_URL` | `http://localhost:8080` | адрес сайта для backend |
 | `HTTP_PORT` | `8080` | порт nginx на хосте |
 | `ADMIN_PORT` | `8001` | порт админки на `127.0.0.1` |
@@ -98,8 +114,11 @@ curl -I http://localhost:8080/
 | `ADMIN_PASSWORD_HASH` | хэш `admin_local` | хэш пароля админки |
 | `ADMIN_SECRET_KEY` | локальная строка | ключ подписи сессии админки |
 
-Backend получает из Compose `DATABASE_URL`, `REDIS_URL`, `SITE_URL` и `ROOT_PATH=/api`; admin — те же
-переменные без `ROOT_PATH` плюс `ADMIN_*`; вручную их задавать не нужно.
+Backend и worker получают из Compose `DATABASE_URL`, `REDIS_URL`, `SITE_URL`, `CELERY_BROKER_URL`
+(RabbitMQ), `S3_ENDPOINT_URL=http://storage:8333`, `S3_BUCKET=resume`, `S3_ACCESS_KEY_ID`,
+`S3_SECRET_ACCESS_KEY`, `S3_REGION=us-east-1`; backend ещё `ROOT_PATH=/api`; admin — те же
+переменные без `ROOT_PATH` плюс `ADMIN_*`; вручную их задавать не нужно. Если `.env` создан до
+этапа 5, ключей `S3_*` в нём нет — тогда берутся значения по умолчанию из Compose.
 
 ## Прод-сервер и выкладка (этап 2)
 
@@ -175,22 +194,27 @@ ansible-playbook -i ansible/inventory.example ansible/playbook.yml \
   (установленный `bin/deploy` обновляет только Ansible, его вызывают backend и frontend).
 - Контракт скрипта `/opt/personal-site/bin/deploy <backend|frontend|infra> [tag]`:
   - `backend <tag>` — `docker pull` образа, миграции Alembic новым тегом (сервис `migrate`) и
-    `python -m app.seed` (загружает начальные данные только в пустую базу, повторно ничего не
-    меняет),
-    обновление `BACKEND_TAG` в `.env` и `docker compose up -d --no-deps --wait backend admin`.
+    `python -m app.seed` (в пустую базу загружает начальные данные; в заполненной только
+    дописывает английский перевод в пустые поля и правки из админки не затирает, см. backend
+    ADR 0008),
+    обновление `BACKEND_TAG` в `.env` и `docker compose up -d --no-deps --wait backend admin worker`
+    (`worker` — если он есть в compose на сервере).
     Если миграция или загрузка упала, тег не меняется и работающие контейнеры не трогаются;
   - `frontend <tag>` — `docker pull`, обновление `FRONTEND_TAG` и пересоздание только frontend;
-  - `infra` — проверка конфига, применение `postgres`/`redis`/`rabbitmq`, миграции и начальные
-    данные текущим тегом,
-    `backend` и `admin`, пересборка образа nginx и пересоздание nginx.
+  - `infra` — если в `.env` нет `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY`, генерирует их прямо на
+    сервере (случайные 20 и 40 символов, файл остаётся 0600); затем проверка конфига, применение
+    `postgres`/`redis`/`rabbitmq`/`storage`, создание бакета (`storage-init`), миграции и
+    начальные данные текущим тегом, `backend`, `admin` и `worker`, пересборка образа nginx и
+    пересоздание nginx.
 - Все три вызова `bin/deploy` (`backend`, `frontend`, `infra`) сериализуются на хосте через
   `flock` на `/opt/personal-site/.deploy.lock`: workflow разных репозиториев могут стартовать
   одновременно и не должны терять обновления тегов в `.env` или мешать друг другу.
 - Наружу опубликованы только порты 80 и 443 (nginx). Админка опубликована только на
-  `127.0.0.1:8001` хоста и nginx её не проксирует. Postgres, Redis, RabbitMQ, backend и
-  frontend доступны только внутри сети Compose.
+  `127.0.0.1:8001` хоста и nginx её не проксирует. Postgres, Redis, RabbitMQ, хранилище,
+  backend, worker и frontend доступны только внутри сети Compose.
 - nginx слушает HTTP (ACME-челлендж и редирект на HTTPS) и HTTPS; `/` проксируется на frontend,
-  `/api/` и `/health` — на backend (префикс `/api/` снимается). Сертификат Let's Encrypt
+  `/api/` и `/health` — на backend (префикс `/api/` снимается), `/resume` — как локально: `curl`
+  на backend, браузер на frontend. Сертификат Let's Encrypt
   получается при первом старте через webroot, продлевается автоматически (проверка каждые 12
   часов, reload nginx после продления) и хранится в volume `certbot_data`. До получения
   сертификата используется временный самоподписанный.
@@ -238,6 +262,17 @@ ssh -N -L 8001:127.0.0.1:8001 <пользователь>@<адрес-серве�
 на прежнем образе. Один раз после слияния запустите плейбук
 той же командой, что и при подготовке сервера: он идемпотентен и секреты в `.env` не меняет.
 
+### После слияния этапа 5
+
+Новых секретов в GitHub не нужно: ключи хранилища генерирует `deploy.sh` на сервере при выкладке
+infra, их никто, кроме контейнеров, не использует. Порядок:
+
+1. Сначала сливается и выкладывается backend stage-5 (в образе должен быть `app.worker`), затем
+   infra: иначе `worker` не станет healthy и выкладка infra остановится.
+2. Один раз после слияния перезапустите плейбук: установленный `bin/deploy` старый и при выкладке
+   backend пересоздаёт только `backend` и `admin`, `worker` остался бы на прежнем образе до
+   следующей выкладки infra.
+
 ### Как проверить на сервере
 
 ```sh
@@ -246,11 +281,13 @@ docker compose --env-file .env -f docker-compose.prod.yml ps
 docker compose --env-file .env -f docker-compose.prod.yml logs --tail=100 nginx
 curl -I https://<домен>/
 curl https://<домен>/health
+curl https://<домен>/resume
 ```
 
 Ожидаемо: `/` отдаёт заглушку фронтенда (`200`), `/health` — `200 {"status":"ok",
 "services":{"postgres":"ok","redis":"ok"}}`, сертификат валиден и продлевается. Контейнер
-`migrate` завершился с кодом 0, `admin` healthy, а `curl -I https://<домен>/admin` не открывает
+`migrate` и `storage-init` завершились с кодом 0, `admin`, `storage` и `worker` healthy,
+`curl https://<домен>/resume` отдаёт резюме текстом, а `curl -I https://<домен>/admin` не открывает
 админку (её там нет).
 
 ### Локальные проверки
@@ -284,3 +321,4 @@ SSH — только по ключу, пароль заблокирован, sud
 - [0001: локальный запуск](docs/adr/0001-local-dev-stack.md)
 - [0002: прод-сервер, HTTPS и выкладка](docs/adr/0002-prod-deploy.md)
 - [0003: админка через SSH-туннель и миграции при выкладке](docs/adr/0003-admin-and-migrations.md)
+- [0004: воркер PDF, хранилище SeaweedFS и резюме по curl](docs/adr/0004-pdf-worker-and-storage.md)

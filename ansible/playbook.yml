@@ -220,6 +220,8 @@
           POSTGRES_DB=site
           RABBITMQ_DEFAULT_USER=site
           RABBITMQ_DEFAULT_PASS={{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}
+          S3_ACCESS_KEY_ID={{ lookup('ansible.builtin.password', '/dev/null', length=20, chars=['ascii_letters', 'digits']) }}
+          S3_SECRET_ACCESS_KEY={{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}
           BACKEND_TAG=latest
           FRONTEND_TAG=latest
       when: not prod_env_stat.stat.exists
