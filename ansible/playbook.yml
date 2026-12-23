@@ -1,0 +1,263 @@
+---
+- name: Prepare Ubuntu 24.04 server for personal-site
+  hosts: site
+  become: true
+  gather_facts: true
+  vars:
+    app_root: /opt/personal-site
+    deploy_user: deploy
+    ssh_port: 22
+    docker_apt_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_architecture, 'amd64') }}"
+  tasks:
+    - name: Require site_domain variable
+      ansible.builtin.assert:
+        that:
+          - site_domain is defined
+          - site_domain | string | length > 0
+        fail_msg: "Pass site_domain via group_vars or -e site_domain=<domain>"
+
+    - name: Install base packages
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - gnupg
+          - openssh-server
+          - python3-apt
+          - ufw
+          - fail2ban
+          - unattended-upgrades
+          - openssl
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create Docker apt keyring directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download Docker apt signing key
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Add Docker apt repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/docker.list
+        owner: root
+        group: root
+        mode: "0644"
+        content: >-
+          deb [arch={{ docker_apt_arch }} signed-by=/etc/apt/keyrings/docker.asc]
+          https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable
+      notify: Update apt cache
+
+    - name: Flush handlers before installing Docker
+      ansible.builtin.meta: flush_handlers
+
+    - name: Install Docker Engine and Compose plugin
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+
+    - name: Enable and start Docker
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Create deploy group
+      ansible.builtin.group:
+        name: "{{ deploy_user }}"
+        state: present
+
+    - name: Create deploy user
+      ansible.builtin.user:
+        name: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        shell: /bin/bash
+        create_home: true
+        groups:
+          - docker
+        append: true
+        password: "!"
+        password_lock: true
+        state: present
+
+    - name: Ensure deploy SSH directory exists
+      ansible.builtin.file:
+        path: "/home/{{ deploy_user }}/.ssh"
+        state: directory
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0700"
+
+    - name: Add deploy public key when provided
+      ansible.builtin.lineinfile:
+        path: "/home/{{ deploy_user }}/.ssh/authorized_keys"
+        line: "{{ deploy_public_key }}"
+        create: true
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0600"
+      when: (deploy_public_key | default('')) | length > 0
+
+    - name: Disable password login and restrict SSH
+      ansible.builtin.template:
+        src: sshd_hardening.conf.j2
+        dest: /etc/ssh/sshd_config.d/00-personal-site.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload ssh
+
+    - name: Validate sshd configuration
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+
+    - name: Ensure ssh service is enabled and started
+      ansible.builtin.systemd:
+        name: ssh
+        enabled: true
+        state: started
+
+    - name: Set ufw default incoming policy
+      ansible.builtin.command: ufw --force default deny incoming
+      changed_when: false
+
+    - name: Set ufw default outgoing policy
+      ansible.builtin.command: ufw --force default allow outgoing
+      changed_when: false
+
+    - name: Allow SSH, HTTP and HTTPS through ufw
+      ansible.builtin.command: "ufw allow {{ item }}/tcp"
+      loop:
+        - "{{ ssh_port }}"
+        - "80"
+        - "443"
+      register: ufw_allow
+      changed_when: "'Skipping adding existing rule' not in ufw_allow.stdout"
+
+    - name: Check ufw status
+      ansible.builtin.command: ufw status
+      register: ufw_status
+      changed_when: false
+
+    - name: Enable ufw
+      ansible.builtin.command: ufw --force enable
+      when: "'Status: active' not in ufw_status.stdout"
+      changed_when: true
+
+    - name: Configure fail2ban sshd jail
+      ansible.builtin.template:
+        src: fail2ban_sshd.local.j2
+        dest: /etc/fail2ban/jail.d/sshd.local
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart fail2ban
+
+    - name: Enable and start fail2ban
+      ansible.builtin.systemd:
+        name: fail2ban
+        enabled: true
+        state: started
+
+    - name: Configure unattended upgrades
+      ansible.builtin.template:
+        src: 20auto-upgrades.j2
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Enable unattended-upgrades service
+      ansible.builtin.systemd:
+        name: unattended-upgrades
+        enabled: true
+        state: started
+
+    - name: Create application directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0750"
+      loop:
+        - "{{ app_root }}"
+        - "{{ app_root }}/bin"
+        - "{{ app_root }}/nginx"
+
+    - name: Check production env file
+      ansible.builtin.stat:
+        path: "{{ app_root }}/.env"
+      register: prod_env_stat
+
+    - name: Create production env with generated secrets
+      ansible.builtin.copy:
+        dest: "{{ app_root }}/.env"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0600"
+        content: |
+          SITE_DOMAIN={{ site_domain }}
+          LETSENCRYPT_EMAIL={{ letsencrypt_email | default('') }}
+          POSTGRES_USER=site
+          POSTGRES_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}
+          POSTGRES_DB=site
+          RABBITMQ_DEFAULT_USER=site
+          RABBITMQ_DEFAULT_PASS={{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}
+          BACKEND_TAG=latest
+          FRONTEND_TAG=latest
+      when: not prod_env_stat.stat.exists
+      no_log: true
+
+    - name: Keep domain and Let's Encrypt email up to date in production env
+      ansible.builtin.lineinfile:
+        path: "{{ app_root }}/.env"
+        regexp: "^{{ item.key }}="
+        line: "{{ item.key }}={{ item.value }}"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0600"
+      loop:
+        - key: SITE_DOMAIN
+          value: "{{ site_domain }}"
+        - key: LETSENCRYPT_EMAIL
+          value: "{{ letsencrypt_email | default('') }}"
+
+    - name: Install deploy script
+      ansible.builtin.copy:
+        src: deploy.sh
+        dest: "{{ app_root }}/bin/deploy"
+        owner: root
+        group: "{{ deploy_user }}"
+        mode: "0750"
+
+  handlers:
+    - name: Reload ssh
+      ansible.builtin.systemd:
+        name: ssh
+        state: reloaded
+
+    - name: Restart fail2ban
+      ansible.builtin.systemd:
+        name: fail2ban
+        state: restarted
+
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true

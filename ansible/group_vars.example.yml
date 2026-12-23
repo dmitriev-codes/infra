@@ -1,0 +1,5 @@
+# Пример переменных. Скопируйте в ansible/group_vars/all.yml (в .gitignore)
+# или передайте через -e при запуске ansible-playbook.
+site_domain: example.com
+letsencrypt_email: ""
+deploy_public_key: ""
