@@ -1,7 +1,7 @@
 # infra
 
-Инфраструктура сайта-визитки: локальный запуск всего сайта одной командой.
-Деплой, HTTPS, мониторинг и бэкапы появятся на следующих этапах.
+Инфраструктура сайта-визитки: локальный запуск всего сайта одной командой и прод-сервер
+с выкладкой из `main` (этап 2). Мониторинг, алерты и бэкапы появятся на следующих этапах.
 
 ## Раскладка
 
@@ -85,11 +85,123 @@ curl -I http://localhost:8080/
 
 Backend получает из Compose `DATABASE_URL`, `REDIS_URL`, `SITE_URL` и `ROOT_PATH=/api`; вручную их задавать не нужно.
 
+## Прод-сервер и выкладка (этап 2)
+
+Прод поднимается на чистом Ubuntu 24.04: Ansible готовит сервер, Docker Compose запускает
+стек, nginx сам получает и продлевает сертификаты Let's Encrypt, а GitHub Actions выкладывает
+изменения из `main`.
+
+### Что лежит в репозитории
+
+| Путь | Назначение |
+| --- | --- |
+| `ansible/playbook.yml` | подготовка сервера: Docker + compose, пользователь `deploy`, SSH, ufw (`ssh_port`, 80, 443), fail2ban, unattended-upgrades, `/opt/personal-site`, `.env` с секретами, скрипт `bin/deploy` |
+| `ansible/inventory.example` | пример инвентаря без реального адреса |
+| `ansible/group_vars.example.yml` | пример переменных `site_domain`, `letsencrypt_email`, `deploy_public_key` |
+| `docker-compose.prod.yml` | прод-стек: postgres, redis, rabbitmq, backend и frontend из GHCR, nginx с HTTPS |
+| `nginx/prod/` | образ nginx + certbot и шаблон конфига |
+| `.github/workflows/deploy.yml` | выкладка infra из `main` через окружение `production` |
+| `.github/workflows/ci.yml` | проверки конфигов, Ansible и скрипта выкладки |
+
+Домен нигде не зашит: он приходит из `site_domain` (Ansible пишет его в `/opt/personal-site/.env`
+как `SITE_DOMAIN`), образы и теги — из `.env` (`BACKEND_TAG`, `FRONTEND_TAG`). Реальный адрес
+сервера в репозиторий не коммитится.
+
+### Подготовка сервера с нуля
+
+Плейбук запускает владелец сервера вручную (у `deploy` нет sudo, а доступ к серверу есть только
+у владельца). Нужны Ansible на машине запуска и root-ключ для первоначального входа.
+
+```sh
+mkdir -p ansible/group_vars
+cp ansible/group_vars.example.yml ansible/group_vars/all.yml
+# отредактируйте ansible/group_vars/all.yml или передайте значения через -e
+ansible-playbook -i ansible/inventory.example ansible/playbook.yml \
+  -e ansible_host=<IP-сервера> \
+  -e site_domain=<домен> \
+  -e deploy_public_key="ssh-ed25519 AAAA... deploy@example"
+```
+
+Либо скопируйте `ansible/inventory.example` в `ansible/inventory.yml`, укажите там
+`ansible_host` и запустите `ansible-playbook -i ansible/inventory.yml ansible/playbook.yml`
+(файлы `inventory.yml` и `group_vars/all.yml` в `.gitignore`).
+
+Плейбук идемпотентен: повторный запуск не меняет систему и не перегенерирует секреты.
+`deploy_public_key` можно не задавать — тогда существующий `authorized_keys` не трогается.
+
+### Окружение `production` в GitHub
+
+В настройках репозитория создайте environment `production` и добавьте:
+
+- секреты `DEPLOY_SSH_KEY` — приватный ключ пользователя `deploy`;
+- секрет `DEPLOY_KNOWN_HOSTS` — вывод `ssh-keyscan -H <хост>` (публичный ключ сервера);
+- переменные `DEPLOY_HOST` — адрес сервера (IP или имя);
+- переменную `DEPLOY_USER` — `deploy`.
+
+Пакеты `ghcr.io/dmitriev-codes/backend` и `ghcr.io/dmitriev-codes/frontend` должны быть доступны
+серверу без логина (публичные) — сервер тянет образы без учётных данных GHCR.
+
+### Как работает выкладка
+
+- `deploy.yml` запускается на push в `main` (и вручную через `workflow_dispatch`), использует
+  environment `production`. Он проверяет прод-конфиги, копирует `docker-compose.prod.yml` и
+  `nginx/prod` в `/opt/personal-site` и по SSH вызывает `/opt/personal-site/bin/deploy infra`.
+- Контракт скрипта `/opt/personal-site/bin/deploy <backend|frontend|infra> [tag]`:
+  - `backend <tag>`, `frontend <tag>` — `docker pull` образа GHCR с тегом, обновление
+    `BACKEND_TAG`/`FRONTEND_TAG` в `.env` и `docker compose up -d --no-deps --wait` только этого
+    сервиса: остальные контейнеры не перезапускаются, скрипт ждёт healthy;
+  - `infra` — проверка конфига, применение `postgres`/`redis`/`rabbitmq`, пересборка образа nginx
+    и пересоздание только nginx.
+- Все три вызова `bin/deploy` (`backend`, `frontend`, `infra`) сериализуются на хосте через
+  `flock` на `/opt/personal-site/.deploy.lock`: workflow разных репозиториев могут стартовать
+  одновременно и не должны терять обновления тегов в `.env` или мешать друг другу.
+- Наружу опубликованы только порты 80 и 443 (nginx). Postgres, Redis, RabbitMQ, backend и
+  frontend доступны только внутри сети Compose.
+- nginx слушает HTTP (ACME-челлендж и редирект на HTTPS) и HTTPS; `/` проксируется на frontend,
+  `/api/` и `/health` — на backend (префикс `/api/` снимается). Сертификат Let's Encrypt
+  получается при первом старте через webroot, продлевается автоматически (проверка каждые 12
+  часов, reload nginx после продления) и хранится в volume `certbot_data`. До получения
+  сертификата используется временный самоподписанный.
+
+### Как проверить на сервере
+
+```sh
+cd /opt/personal-site
+docker compose --env-file .env -f docker-compose.prod.yml ps
+docker compose --env-file .env -f docker-compose.prod.yml logs --tail=100 nginx
+curl -I https://<домен>/
+curl https://<домен>/health
+```
+
+Ожидаемо: `/` отдаёт заглушку фронтенда (`200`), `/health` — `200 {"status":"ok",
+"services":{"postgres":"ok","redis":"ok"}}`, сертификат валиден и продлевается.
+
+### Локальные проверки
+
+```sh
+make check-prod
+ansible-playbook --syntax-check -i ansible/inventory.example ansible/playbook.yml
+ansible-lint ansible/playbook.yml
+```
+
 ## CI
 
-`.github/workflows/ci.yml` проверяет `docker compose config` и `nginx -t` в контейнере.
-Те же проверки локально: `make check`.
+`.github/workflows/ci.yml` проверяет dev- и prod-конфиги Compose, `nginx -t` для dev и prod,
+синтаксис `deploy.sh`, а также `ansible-playbook --syntax-check` и `ansible-lint`.
+Те же проверки локально: `make check` и `make check-prod`.
+
+## Компромисс: `deploy` в группе docker
+
+Пользователь `deploy` входит в группу `docker`: это нужно, чтобы `bin/deploy` мог пересоздавать
+контейнеры без sudo. На хосте доступ к Docker фактически эквивалентен root. Это осознанный
+компромисс: ключ `deploy` хранится только в защищённом окружении `production` GitHub, вход по
+SSH — только по ключу, пароль заблокирован, sudo у `deploy` нет, снаружи открыты только порт SSH
+(`ssh_port`, по умолчанию 22), 80 и 443.
+Компромисс зафиксирован в `docs/adr/0002-prod-deploy.md` и в отчёте PR.
 
 ## Решения
 
-Заметки об устройстве и компромиссах лежат в `docs/adr`.
+Заметки об устройстве и компромиссах лежат в `docs/adr`:
+
+- [0001: локальный запуск](docs/adr/0001-local-dev-stack.md)
+- [0002: прод-сервер, HTTPS и выкладка](docs/adr/0002-prod-deploy.md)
