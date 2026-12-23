@@ -1,5 +1,16 @@
 name: personal-site
 
+x-backend-image: &backend-image
+  image: personal-site-backend:local
+  build:
+    context: ../backend
+    dockerfile: Dockerfile
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-site}:${POSTGRES_PASSWORD:-site_local}@postgres:5432/${POSTGRES_DB:-site}
+  REDIS_URL: redis://redis:6379/0
+  SITE_URL: ${SITE_URL:-http://localhost:8080}
+
 services:
   postgres:
     image: postgres:16
@@ -38,14 +49,20 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-  backend:
-    build:
-      context: ../backend
-      dockerfile: Dockerfile
+  migrate:
+    <<: *backend-image
+    command: ["alembic", "upgrade", "head"]
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-site}:${POSTGRES_PASSWORD:-site_local}@postgres:5432/${POSTGRES_DB:-site}
-      REDIS_URL: redis://redis:6379/0
-      SITE_URL: ${SITE_URL:-http://localhost:8080}
+      <<: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    <<: *backend-image
+    environment:
+      <<: *backend-env
       ROOT_PATH: /api
     depends_on:
       postgres:
@@ -54,6 +71,33 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)\""]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+    restart: unless-stopped
+
+  admin:
+    <<: *backend-image
+    command: ["uvicorn", "app.admin.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    environment:
+      <<: *backend-env
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
+      ADMIN_SECRET_KEY: ${ADMIN_SECRET_KEY:-}
+    ports:
+      - "127.0.0.1:${ADMIN_PORT:-8001}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)\""]
       interval: 5s
