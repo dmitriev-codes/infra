@@ -19,9 +19,11 @@
   портов на машине разработчика и нет случайно открытых сервисов.
 - nginx проксирует `/` на `frontend:80`, `/api/` на `backend:8000` со снятием
   префикса `/api/` и `/health` на `backend:8000/health`.
-- Swagger UI доступен на `/api/docs`. FastAPI отдаёт в HTML абсолютный
-  `/openapi.json`, поэтому для этого location nginx подменяет его на
-  `/api/openapi.json` через `sub_filter`; схема при этом идёт через обычный `/api/`.
+- Backend получает `ROOT_PATH=/api` (настройка backend, передаётся в
+  `FastAPI(root_path=...)`): FastAPI штатно генерирует ссылки документации с
+  префиксом `/api` (`/api/docs`, `/api/redoc`, `/api/openapi.json`), а nginx
+  снимает префикс при проксировании. Без `root_path` Swagger UI запрашивал бы
+  `/openapi.json` мимо backend.
 - У postgres, redis, rabbitmq, backend и nginx есть healthcheck; `make up` запускает
   `docker compose up -d --build --wait`, поэтому команда возвращается, когда эти
   сервисы здоровы и вся цепочка через nginx отвечает. У frontend своего healthcheck
