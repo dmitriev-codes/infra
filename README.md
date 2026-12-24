@@ -40,12 +40,13 @@ Docker Compose из `infra` собирает образы из `../backend` и `
 - `/api/` -> `backend` (префикс `/api/` снимается). Backend получает `ROOT_PATH=/api`,
   поэтому его `/api/docs`, `/api/redoc` и `/api/openapi.json` штатно генерируются FastAPI;
 - `/health` -> `backend`;
-- `/resume`: консольные клиенты (`User-Agent` начинается с `curl/`, `Wget/`, `HTTPie/`, `xh/`)
-  и запросы с `Accept: text/plain` -> `backend` `/resume.txt` (резюме текстом в виде чека,
+- `/cv`: консольные клиенты (`User-Agent` начинается с `curl/`, `Wget/`, `HTTPie/`, `xh/`)
+  и запросы с `Accept: text/plain` -> `backend` `/cv.txt` (резюме текстом в виде чека,
   `?lang` и `Accept-Language` передаются как есть); браузер -> экран `frontend`. В ответе
-  `Vary: User-Agent, Accept`.
+  `Vary: User-Agent, Accept`. Старый `/resume` консольным клиентам отвечает так же, браузер
+  получает `301` на `/cv` с тем же query.
 
-Хранилище наружу не открыто: готовый PDF отдаёт backend по `/api/resume/files/...`.
+Хранилище наружу не открыто: готовый PDF отдаёт backend по `/api/cv/files/...`.
 
 Домен нигде не зашит: локальный адрес задаётся переменной `SITE_URL`, порт входа — `HTTP_PORT`.
 
@@ -84,9 +85,9 @@ curl http://localhost:8080/health
 curl -I http://localhost:8080/
 # 200 OK, фронтенд
 
-curl http://localhost:8080/resume
+curl http://localhost:8080/cv
 # резюме текстом; в браузере тот же адрес открывает экран «Резюме»
-curl 'http://localhost:8080/resume?lang=en'
+curl 'http://localhost:8080/cv?lang=en'
 ```
 
 Админка: `http://127.0.0.1:8001/admin`, локальный вход `admin` / `admin_local` (значения из
@@ -213,7 +214,7 @@ ansible-playbook -i ansible/inventory.example ansible/playbook.yml \
   `127.0.0.1:8001` хоста и nginx её не проксирует. Postgres, Redis, RabbitMQ, хранилище,
   backend, worker и frontend доступны только внутри сети Compose.
 - nginx слушает HTTP (ACME-челлендж и редирект на HTTPS) и HTTPS; `/` проксируется на frontend,
-  `/api/` и `/health` — на backend (префикс `/api/` снимается), `/resume` — как локально: `curl`
+  `/api/` и `/health` — на backend (префикс `/api/` снимается), `/cv` и `/resume` — как локально: `curl`
   на backend, браузер на frontend. Сертификат Let's Encrypt
   получается при первом старте через webroot, продлевается автоматически (проверка каждые 12
   часов, reload nginx после продления) и хранится в volume `certbot_data`. До получения
@@ -281,13 +282,13 @@ docker compose --env-file .env -f docker-compose.prod.yml ps
 docker compose --env-file .env -f docker-compose.prod.yml logs --tail=100 nginx
 curl -I https://<домен>/
 curl https://<домен>/health
-curl https://<домен>/resume
+curl https://<домен>/cv
 ```
 
 Ожидаемо: `/` отдаёт заглушку фронтенда (`200`), `/health` — `200 {"status":"ok",
 "services":{"postgres":"ok","redis":"ok"}}`, сертификат валиден и продлевается. Контейнер
 `migrate` и `storage-init` завершились с кодом 0, `admin`, `storage` и `worker` healthy,
-`curl https://<домен>/resume` отдаёт резюме текстом, а `curl -I https://<домен>/admin` не открывает
+`curl https://<домен>/cv` отдаёт резюме текстом, а `curl -I https://<домен>/admin` не открывает
 админку (её там нет).
 
 ### Локальные проверки

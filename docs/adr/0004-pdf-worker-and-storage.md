@@ -5,11 +5,11 @@
 ## Контекст
 
 Этап 5: PDF резюме собирается фоновой задачей Celery через RabbitMQ, готовые файлы лежат в
-S3-совместимом хранилище с ключом по версии содержимого (ТЗ, раздел 7). По `curl <сайт>/resume`
+S3-совместимом хранилище с ключом по версии содержимого (ТЗ, раздел 7). По `curl <сайт>/cv`
 приходит резюме текстом, в браузере по тому же адресу открывается экран. Доступа к серверу у
 агентов нет; выкладка только через environment `production`. Контракт с backend:
 `celery -A app.worker`, переменные `CELERY_BROKER_URL` и `S3_*`, текст для curl на
-`/resume.txt`, файлы PDF отдаёт сам backend по `/api/resume/files/{version}/{lang}.pdf`, бакет
+`/cv.txt`, файлы PDF отдаёт сам backend по `/api/cv/files/{version}/{lang}.pdf`, бакет
 создаёт infra.
 
 ## Решение
@@ -39,10 +39,12 @@ S3-совместимом хранилище с ключом по версии �
   В GitHub, Circle и логи значения не попадают, новых секретов в environment `production` не
   нужно: ключи нужны только контейнерам. Изначально в задаче предлагалось передавать секреты
   через `deploy.yml`. Для ключей хранилища это лишнее: человеку они не нужны.
-- **`/resume` в nginx.** `map` по `User-Agent` (`curl/`, `Wget/`, `HTTPie/`, `xh/` в начале)
-  и `Accept` (`text/plain`) выбирает upstream: `backend:8000/resume.txt` или
-  `frontend:80/resume`. Query (`?lang=en`) и `Accept-Language` передаются без изменений, ответ
-  помечается `Vary: User-Agent, Accept`. Без `if` в `location`.
+- **`/cv` в nginx.** `map` по `User-Agent` (`curl/`, `Wget/`, `HTTPie/`, `xh/` в начале)
+  и `Accept` (`text/plain`) выбирает upstream: `backend:8000/cv.txt` или
+  `frontend:80/cv`. Query (`?lang=en`) и `Accept-Language` передаются без изменений, ответ
+  помечается `Vary: User-Agent, Accept`. Без `if` в `location /cv`. Старый адрес `/resume`
+  консольным клиентам отвечает тем же текстом, браузеру — `301` на `/cv` (`if` с одним
+  `return`, относительный `Location`).
 - **Выкладка.** `deploy.sh backend <tag>` пересоздаёт `backend`, `admin` и `worker` (последний,
   только если он есть в compose на сервере). `deploy.sh infra` поднимает `storage`, запускает
   `storage-init`, миграции и сид, затем `backend`, `admin`, `worker` и nginx.
@@ -61,4 +63,4 @@ S3-совместимом хранилище с ключом по версии �
   `weed shell`. Снаружи они недоступны.
 - Бэкапа хранилища нет: бэкапы — отдельный этап, а PDF можно пересобрать из базы.
 - Распознавание curl по `User-Agent` эвристическое: клиент с другим `User-Agent` получит HTML.
-  Для явного выбора есть `Accept: text/plain` или прямой адрес `/api/resume.txt`.
+  Для явного выбора есть `Accept: text/plain` или прямой адрес `/api/cv.txt`.
