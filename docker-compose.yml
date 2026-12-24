@@ -12,7 +12,7 @@ x-backend-env: &backend-env
   SITE_URL: ${SITE_URL:-http://localhost:8080}
   CELERY_BROKER_URL: amqp://${RABBITMQ_DEFAULT_USER:-site}:${RABBITMQ_DEFAULT_PASS:-site_local}@rabbitmq:5672/
   S3_ENDPOINT_URL: http://storage:8333
-  S3_BUCKET: resume
+  S3_BUCKET: cv-pdf
   S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-site}
   S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-site_local_storage}
   S3_REGION: us-east-1
@@ -79,7 +79,7 @@ services:
     entrypoint: ["sh", "-c"]
     command:
       - |
-        bucket=resume
+        bucket=cv-pdf
         if echo "s3.bucket.list" | weed shell -master=storage:9333 2>/dev/null | awk '{print $$1}' | grep -qx "$$bucket"; then
           echo "bucket $$bucket exists"
           exit 0
