@@ -26,7 +26,7 @@ Docker Compose из `infra` собирает образы из `../backend` и `
 | `redis` | Redis 7 | нет, только сеть Compose |
 | `rabbitmq` | RabbitMQ 3, брокер очереди Celery | нет, только сеть Compose |
 | `storage` | SeaweedFS 4.59, S3-совместимое хранилище готовых PDF (порт S3 8333) | нет, только сеть Compose |
-| `storage-init` | одноразово создаёт бакет `resume`, если его нет | нет |
+| `storage-init` | одноразово создаёт бакет `cv-pdf`, если его нет | нет |
 | `migrate` | одноразовый `alembic upgrade head` перед стартом `backend` и `admin` | нет |
 | `backend` | FastAPI на порту 8000 | нет, только через nginx |
 | `worker` | воркер Celery (`app.worker`) из образа backend: собирает PDF | нет |
@@ -116,7 +116,7 @@ curl 'http://localhost:8080/cv?lang=en'
 | `ADMIN_SECRET_KEY` | локальная строка | ключ подписи сессии админки |
 
 Backend и worker получают из Compose `DATABASE_URL`, `REDIS_URL`, `SITE_URL`, `CELERY_BROKER_URL`
-(RabbitMQ), `S3_ENDPOINT_URL=http://storage:8333`, `S3_BUCKET=resume`, `S3_ACCESS_KEY_ID`,
+(RabbitMQ), `S3_ENDPOINT_URL=http://storage:8333`, `S3_BUCKET=cv-pdf`, `S3_ACCESS_KEY_ID`,
 `S3_SECRET_ACCESS_KEY`, `S3_REGION=us-east-1`; backend ещё `ROOT_PATH=/api`; admin — те же
 переменные без `ROOT_PATH` плюс `ADMIN_*`; вручную их задавать не нужно. Если `.env` создан до
 этапа 5, ключей `S3_*` в нём нет — тогда берутся значения по умолчанию из Compose.

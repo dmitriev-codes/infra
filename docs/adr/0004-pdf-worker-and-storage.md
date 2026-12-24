@@ -27,7 +27,7 @@ S3-совместимом хранилище с ключом по версии �
 - **Хранилище не открыто наружу**: у `storage` нет `ports`, nginx его не проксирует (проверка
   портов в `scripts/check-prod-config.sh` это ловит). Поэтому presigned URL браузеру не подходят:
   файл отдаёт backend.
-- **Бакет `resume` создаёт одноразовый сервис `storage-init`** (`weed shell`,
+- **Бакет `cv-pdf` создаёт одноразовый сервис `storage-init`** (`weed shell`,
   `s3.bucket.create`) после того, как `storage` стал healthy. Повторный запуск ничего не меняет.
   `backend` и `worker` зависят от него через `service_completed_successfully`.
 - **Воркер — сервис `worker`** из образа backend (тот же `BACKEND_TAG`), команда
