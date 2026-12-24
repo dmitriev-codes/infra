@@ -1,14 +1,15 @@
-# GET /resume: curl and other console clients (or Accept: text/plain) get the text
-# resume from backend, browsers get the frontend screen.
-map "$http_user_agent|$http_accept" $resume_is_text {
+# GET /cv: curl and other console clients (or Accept: text/plain) get the text
+# CV from backend, browsers get the frontend screen. The old /resume address
+# keeps answering console clients and sends browsers to /cv.
+map "$http_user_agent|$http_accept" $cv_is_text {
     default 0;
     "~*^(curl|wget|httpie|xh)/" 1;
     "~*\|[^|]*text/plain" 1;
 }
 
-map $resume_is_text $resume_upstream {
-    1 http://backend:8000/resume.txt;
-    default http://frontend:80/resume;
+map $cv_is_text $cv_upstream {
+    1 http://backend:8000/cv.txt;
+    default http://frontend:80/cv;
 }
 
 server {
@@ -51,8 +52,22 @@ server {
     set $frontend_upstream http://frontend:80;
     set $backend_upstream http://backend:8000;
 
+    location = /cv {
+        proxy_pass $cv_upstream$is_args$args;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        add_header Vary "User-Agent, Accept" always;
+    }
+
     location = /resume {
-        proxy_pass $resume_upstream$is_args$args;
+        absolute_redirect off;
+        if ($cv_is_text = 0) {
+            return 301 /cv$is_args$args;
+        }
+        proxy_pass $cv_upstream$is_args$args;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
